@@ -18,8 +18,6 @@ import {
     LinkExternal01,
     Microphone01,
     Plus,
-    Eye,
-    Copy01,
     RefreshCcw01,
     StopCircle,
     RefreshCw04,
@@ -41,6 +39,9 @@ type FlowState = "upload" | "processing" | "stopped" | "complete" | "creating" |
 
 // Demo scenario types
 type DemoScenario = "matched" | "no-match";
+
+// Where a record was sourced from
+type RecordSource = "deal" | "nexus" | "new" | "ai";
 
 // Undo countdown duration in seconds
 const UNDO_COUNTDOWN_SECONDS = 10;
@@ -229,39 +230,47 @@ const matchedFormData = {
     status: "Active",
     company: "OncoNexa Therapeutics",
     companyMatched: true,
+    companySource: "deal" as RecordSource,
     companyExtracted: "OncoNexa Therapeutics",
-    companyRationale: "Matched from page 1: 'OncoNexa Therapeutics is a clinical-stage biopharmaceutical company...'",
+    companyNexusUrl: null as string | null,
     initiative: "Oncology",
     initiativeMatched: true,
+    initiativeSource: "deal" as RecordSource,
     initiativeExtracted: "Oncology",
-    initiativeRationale: "Matched based on therapeutic area mentioned on page 2: 'focused on novel oncology treatments'",
+    initiativeNexusUrl: null as string | null,
     asset: "ONX-4521",
     assetMatched: true,
-    assetRationale: "Matched from page 3: 'Lead candidate ONX-4521 is currently in Phase 2 trials'",
+    assetSource: "deal" as RecordSource,
+    assetNexusUrl: null as string | null,
     opportunityType: "In-licensing",
-    opportunityTypeRationale: "Inferred from page 5: 'seeking strategic partnerships for in-licensing opportunities'",
     companyConfidence: 100,
     initiativeConfidence: 92,
     assetConfidence: 88,
     opportunityTypeConfidence: 85,
 };
 
+// Use case: company & asset found on Nexus (new to account), initiative not found anywhere (must be created)
 const noMatchFormData = {
     opportunityName: "NovaCure Biosciences — NVC-201",
     status: "Active",
-    company: "", // Not found in database
+    // Company found on Nexus — not yet in Inpart
+    company: "NovaCure Biosciences",
     companyMatched: false,
-    companyExtracted: "NovaCure Biosciences", // What AI extracted from document
-    companyRationale: "",
-    initiative: "", // Not found
+    companySource: "nexus" as RecordSource,
+    companyExtracted: "NovaCure Biosciences",
+    companyNexusUrl: "https://nexus.inpart.com/companies/novacure-biosciences" as string | null,
+    // Initiative not found in Inpart or Nexus — will be created from scratch
+    initiative: "Immuno-oncology",
     initiativeMatched: false,
+    initiativeSource: "new" as RecordSource,
     initiativeExtracted: "Immuno-oncology",
-    initiativeRationale: "",
+    initiativeNexusUrl: null as string | null,
+    // Asset found on Nexus — not yet in Inpart
     asset: "NVC-201",
-    assetMatched: true,
-    assetRationale: "Matched from page 2: 'NVC-201 is our lead immunotherapy candidate'",
+    assetMatched: false,
+    assetSource: "nexus" as RecordSource,
+    assetNexusUrl: "https://nexus.inpart.com/compounds/NVC-201" as string | null,
     opportunityType: "In-licensing",
-    opportunityTypeRationale: "Inferred from partnership intent mentioned on page 4",
     companyConfidence: 0,
     initiativeConfidence: 0,
     assetConfidence: 72,
@@ -480,7 +489,7 @@ export default function OpportunityCreationPage() {
                                                     : "text-tertiary hover:text-secondary"
                                             )}
                                         >
-                                            No company match
+                                            New company &amp; asset via Nexus
                                         </button>
                                     </div>
                                 </div>
@@ -611,231 +620,184 @@ export default function OpportunityCreationPage() {
                                 </div>
                             )}
 
-                            {/* Assistant Complete Message + Form */}
-                            {flowState === "complete" && (
+                            {/* Assistant Complete Message - Text-based Confirmation */}
+                            {flowState === "complete" && (() => {
+                                const hasNexusItems = formData.companySource === "nexus" || formData.assetSource === "nexus" || formData.initiativeSource === "nexus";
+                                const hasTrulyNewItems = formData.companySource === "new" || formData.assetSource === "new" || formData.initiativeSource === "new";
+                                const allInInpart = formData.companySource === "deal" && formData.assetSource === "deal" && formData.initiativeSource === "deal";
+
+                                let introMessage = "";
+                                if (allInInpart) {
+                                    introMessage = "I found everything in your Inpart account. Take a look below and create the opportunity when you're ready.";
+                                } else if (hasNexusItems && hasTrulyNewItems) {
+                                    introMessage = "I reviewed the document. Some items were found on Nexus and others don't exist yet anywhere — they'll all be added to your account when you create this opportunity. Take a look at each one below.";
+                                } else if (hasNexusItems) {
+                                    introMessage = "I reviewed the document. Some items aren't in your Inpart account yet — I found them on Nexus and they'll be added automatically when you create this opportunity.";
+                                } else {
+                                    introMessage = "I reviewed the document. Some items don't exist in Inpart yet and will be created fresh. Take a look below before confirming.";
+                                }
+
+                                return (
                                 <div className="flex gap-3">
                                     <InpartLogo className="size-8 shrink-0" />
                                     <div className="flex flex-1 flex-col gap-4">
                                         <span className="text-sm font-semibold text-primary">Inpart Assistant</span>
 
-                                        {/* AI Response Text - varies based on match scenario */}
-                                        {formData.companyMatched ? (
-                                            <p className="text-md text-secondary">
-                                                I've analyzed the {pageTitle} document and found matching information in your database.
-                                                Review the details below and adjust as needed.
-                                            </p>
-                                        ) : (
-                                            <div className="flex flex-col gap-2">
-                                                <p className="text-md text-secondary">
-                                                    I found a document from <strong>{formData.companyExtracted}</strong>, but this company doesn't exist in your database yet. A new company record will be created when you confirm.
-                                                </p>
-                                                <p className="text-md text-secondary">
-                                                    Please review all fields before proceeding — some couldn't be matched and need your input.
-                                                </p>
-                                            </div>
-                                        )}
+                                        {/* Intro message — plain language */}
+                                        <p className="text-md text-secondary">{introMessage}</p>
 
-                                        {/* Warning banner for no-match scenario */}
-                                        {hasEmptyRequiredFields && (
-                                            <div className="flex items-start gap-3 rounded-lg bg-warning-secondary p-3">
-                                                <div className="flex size-5 shrink-0 items-center justify-center rounded-full bg-warning-solid">
-                                                    <span className="text-xs text-white">!</span>
-                                                </div>
-                                                <div className="flex flex-col gap-1">
-                                                    <span className="text-sm font-medium text-warning-primary">Some fields need attention</span>
-                                                    <span className="text-sm text-tertiary">
-                                                        Required fields marked with amber borders couldn't be matched. Search for existing records or create new ones.
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        )}
+                                        {/* Field rows with source indicators */}
+                                        <div className="overflow-hidden rounded-xl bg-primary ring-1 ring-secondary ring-inset">
 
-                                        {/* Opportunity Preview Card */}
-                                        <div className="rounded-xl bg-primary ring-1 ring-secondary ring-inset">
-                                            <div className="border-b border-secondary px-5 py-4">
-                                                <h3 className="text-lg font-semibold text-primary">Opportunity preview</h3>
-                                            </div>
-
-                                            <div className="flex flex-col gap-4 p-5">
-                                                {/* Form Fields */}
-                                                <FormField
-                                                    label="Opportunity name"
-                                                    value={formData.opportunityName}
-                                                    isRequired
-                                                    isAIGenerated
-                                                    icon={Stars01}
-                                                />
-
-                                                <div className="grid gap-4 md:grid-cols-2">
-                                                    <FormField
-                                                        label="Status"
-                                                        value={formData.status}
-                                                        isRequired
-                                                    />
-                                                    <FormField
-                                                        label="Opportunity type"
-                                                        value={formData.opportunityType}
-                                                        confidence={formData.opportunityTypeConfidence}
-                                                        rationale={formData.opportunityTypeRationale}
-                                                    />
-                                                </div>
-
-                                                {/* Company Field - with empty state handling */}
-                                                {formData.companyMatched ? (
-                                                    <FormField
-                                                        label="Company"
-                                                        value={formData.company}
-                                                        isRequired
-                                                        confidence={formData.companyConfidence}
-                                                        rationale={formData.companyRationale}
-                                                        icon={Building07}
-                                                    />
-                                                ) : (
-                                                    <div className="flex flex-col gap-1.5">
-                                                        <div className="flex items-center gap-1">
-                                                            <span className="text-sm font-medium text-secondary">Company</span>
-                                                            <span className="text-error-primary">*</span>
-                                                        </div>
-                                                        <div className="rounded-lg bg-primary shadow-xs ring-2 ring-warning ring-inset">
-                                                            <div className="flex items-center gap-2 px-3 py-2.5">
-                                                                <Building07 className="size-5 shrink-0 text-fg-quaternary" />
-                                                                <span className="flex-1 text-md text-placeholder">No match found — search or create new</span>
-                                                                <ChevronDown className="size-4 shrink-0 text-fg-quaternary" />
-                                                            </div>
-                                                            {/* Extracted value hint */}
-                                                            <div className="border-t border-secondary px-3 py-2">
-                                                                <div className="flex items-center justify-between">
-                                                                    <span className="text-xs text-tertiary">
-                                                                        Extracted: <strong className="text-secondary">{formData.companyExtracted}</strong>
-                                                                    </span>
-                                                                    <Button color="link-color" size="sm" iconLeading={Plus}>
-                                                                        Create new company
-                                                                    </Button>
-                                                                </div>
-                                                            </div>
-                                                        </div>
+                                            {/* Company */}
+                                            <div className="flex items-start gap-4 border-b border-secondary px-5 py-4">
+                                                <Building07 className="mt-1 size-4 shrink-0 text-fg-quaternary" />
+                                                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                                                    <span className="text-xs font-semibold uppercase tracking-widest text-quaternary">Company</span>
+                                                    <div className="flex items-center justify-between gap-3">
+                                                        <span className="text-sm font-semibold text-primary">{formData.company}</span>
+                                                        {formData.companyNexusUrl && (
+                                                            <Button color="link-color" size="sm" iconTrailing={LinkExternal01} href={formData.companyNexusUrl}>
+                                                                View on Nexus
+                                                            </Button>
+                                                        )}
                                                     </div>
-                                                )}
-
-                                                {/* Initiative Field - with empty state handling */}
-                                                {formData.initiativeMatched ? (
-                                                    <FormField
-                                                        label="Initiative"
-                                                        value={formData.initiative}
-                                                        isRequired
-                                                        confidence={formData.initiativeConfidence}
-                                                        rationale={formData.initiativeRationale}
-                                                        icon={Target04}
-                                                    />
-                                                ) : (
-                                                    <div className="flex flex-col gap-1.5">
-                                                        <div className="flex items-center gap-1">
-                                                            <span className="text-sm font-medium text-secondary">Initiative</span>
-                                                            <span className="text-error-primary">*</span>
-                                                        </div>
-                                                        <div className="rounded-lg bg-primary shadow-xs ring-2 ring-warning ring-inset">
-                                                            <div className="flex items-center gap-2 px-3 py-2.5">
-                                                                <Target04 className="size-5 shrink-0 text-fg-quaternary" />
-                                                                <span className="flex-1 text-md text-placeholder">No match found — search or create new</span>
-                                                                <ChevronDown className="size-4 shrink-0 text-fg-quaternary" />
-                                                            </div>
-                                                            {/* Extracted value hint */}
-                                                            <div className="border-t border-secondary px-3 py-2">
-                                                                <div className="flex items-center justify-between">
-                                                                    <span className="text-xs text-tertiary">
-                                                                        Extracted: <strong className="text-secondary">{formData.initiativeExtracted}</strong>
-                                                                    </span>
-                                                                    <Button color="link-color" size="sm" iconLeading={Plus}>
-                                                                        Create new initiative
-                                                                    </Button>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                )}
-
-                                                {/* Asset Field with Tabs */}
-                                                <div className="flex flex-col gap-1.5">
-                                                    <div className="flex items-center gap-1">
-                                                        <span className="text-sm font-medium text-secondary">Asset</span>
-                                                        <span className="text-error-primary">*</span>
-                                                    </div>
-                                                    <div className="rounded-lg bg-primary shadow-xs ring-1 ring-primary ring-inset">
-                                                        <div className="flex items-center gap-2 px-3 py-2.5">
-                                                            <Briefcase02 className="size-5 shrink-0 text-fg-quaternary" />
-                                                            <span className="flex-1 truncate text-md text-primary">{formData.asset}</span>
-                                                            <ConfidenceBadge confidence={formData.assetConfidence} rationale={formData.assetRationale} />
-                                                            <ChevronDown className="size-4 shrink-0 text-fg-quaternary" />
-                                                        </div>
-                                                        <div className="border-t border-secondary px-3 py-2">
-                                                            <div className="flex gap-2">
-                                                                <Badge color="brand" size="sm" type="pill-color">
-                                                                    My data
-                                                                </Badge>
-                                                                <Badge color="gray" size="sm" type="pill-color">
-                                                                    Pharmaprojects
-                                                                    <span className="ml-1 text-xs">4</span>
-                                                                </Badge>
-                                                            </div>
-                                                        </div>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {formData.companySource === "deal" && (
+                                                            <>
+                                                                <Badge color="success" size="sm" type="pill-color">Already in Inpart</Badge>
+                                                                <span className="text-xs text-tertiary">{formData.companyConfidence}% match</span>
+                                                            </>
+                                                        )}
+                                                        {formData.companySource === "nexus" && (
+                                                            <>
+                                                                <Badge color="blue" size="sm" type="pill-color">From Nexus</Badge>
+                                                                <Badge color="warning" size="sm" type="pill-color">New to your account</Badge>
+                                                                <span className="text-xs text-tertiary">{formData.assetConfidence}% match</span>
+                                                            </>
+                                                        )}
+                                                        {formData.companySource === "new" && (
+                                                            <Badge color="warning" size="sm" type="pill-color">Not found — will be created</Badge>
+                                                        )}
                                                     </div>
                                                 </div>
-
-                                                {/* Additional Information Expandable */}
-                                                <details className="group">
-                                                    <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium text-brand-secondary">
-                                                        <ChevronDown className="size-4 transition group-open:rotate-180" />
-                                                        Additional information
-                                                    </summary>
-                                                    <div className="mt-3 rounded-lg bg-secondary p-4">
-                                                        <p className="text-sm text-tertiary">
-                                                            No additional information extracted from the document.
-                                                        </p>
-                                                    </div>
-                                                </details>
                                             </div>
 
-                                            {/* Form Actions */}
-                                            <div className="flex items-center justify-between border-t border-secondary px-5 py-4">
-                                                <Button color="tertiary" size="md">
-                                                    Cancel
-                                                </Button>
-                                                <div className="flex items-center gap-2">
-                                                    {hasEmptyRequiredFields && (
-                                                        <span className="text-xs text-tertiary">Fill required fields to continue</span>
-                                                    )}
-                                                    <Button
-                                                        color="primary"
-                                                        size="md"
-                                                        onClick={handleCreateOpportunity}
-                                                        isDisabled={hasEmptyRequiredFields}
-                                                    >
-                                                        Create opportunity
-                                                    </Button>
+                                            {/* Asset */}
+                                            <div className="flex items-start gap-4 border-b border-secondary px-5 py-4">
+                                                <Briefcase02 className="mt-1 size-4 shrink-0 text-fg-quaternary" />
+                                                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                                                    <span className="text-xs font-semibold uppercase tracking-widest text-quaternary">Asset</span>
+                                                    <div className="flex items-center justify-between gap-3">
+                                                        <span className="text-sm font-semibold text-primary">{formData.asset}</span>
+                                                        {formData.assetNexusUrl && (
+                                                            <Button color="link-color" size="sm" iconTrailing={LinkExternal01} href={formData.assetNexusUrl}>
+                                                                View on Nexus
+                                                            </Button>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {formData.assetSource === "deal" && (
+                                                            <>
+                                                                <Badge color="success" size="sm" type="pill-color">Already in Inpart</Badge>
+                                                                <span className="text-xs text-tertiary">{formData.assetConfidence}% match</span>
+                                                            </>
+                                                        )}
+                                                        {formData.assetSource === "nexus" && (
+                                                            <>
+                                                                <Badge color="blue" size="sm" type="pill-color">From Nexus</Badge>
+                                                                <Badge color="warning" size="sm" type="pill-color">New to your account</Badge>
+                                                                <span className="text-xs text-tertiary">{formData.assetConfidence}% match</span>
+                                                            </>
+                                                        )}
+                                                        {formData.assetSource === "new" && (
+                                                            <Badge color="warning" size="sm" type="pill-color">Not found — will be created</Badge>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </div>
+
+                                            {/* Initiative */}
+                                            <div className="flex items-start gap-4 border-b border-secondary px-5 py-4">
+                                                <Target04 className="mt-1 size-4 shrink-0 text-fg-quaternary" />
+                                                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                                                    <span className="text-xs font-semibold uppercase tracking-widest text-quaternary">Initiative</span>
+                                                    <div className="flex items-center justify-between gap-3">
+                                                        <span className="text-sm font-semibold text-primary">{formData.initiative || formData.initiativeExtracted}</span>
+                                                        {formData.initiativeNexusUrl && (
+                                                            <Button color="link-color" size="sm" iconTrailing={LinkExternal01} href={formData.initiativeNexusUrl}>
+                                                                View on Nexus
+                                                            </Button>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {formData.initiativeSource === "deal" && (
+                                                            <>
+                                                                <Badge color="success" size="sm" type="pill-color">Already in Inpart</Badge>
+                                                                <span className="text-xs text-tertiary">{formData.initiativeConfidence}% match</span>
+                                                            </>
+                                                        )}
+                                                        {formData.initiativeSource === "nexus" && (
+                                                            <>
+                                                                <Badge color="blue" size="sm" type="pill-color">From Nexus</Badge>
+                                                                <Badge color="warning" size="sm" type="pill-color">New to your account</Badge>
+                                                            </>
+                                                        )}
+                                                        {formData.initiativeSource === "new" && (
+                                                            <Badge color="warning" size="sm" type="pill-color">Not found — will be created</Badge>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Opportunity Type */}
+                                            <div className="flex items-start gap-4 px-5 py-4">
+                                                <Stars01 className="mt-1 size-4 shrink-0 text-fg-quaternary" />
+                                                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                                                    <span className="text-xs font-semibold uppercase tracking-widest text-quaternary">Opportunity type</span>
+                                                    <span className="text-sm font-semibold text-primary">{formData.opportunityType}</span>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <Badge color="brand" size="sm" type="pill-color">AI suggestion</Badge>
+                                                        <span className="text-xs text-tertiary">{formData.opportunityTypeConfidence}% confidence</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+
                                         </div>
 
-                                        {/* Source Links */}
-                                        <div className="flex flex-wrap items-center gap-2 text-sm text-tertiary">
-                                            <span>Source:</span>
-                                            <Button color="link-color" size="sm" iconTrailing={LinkExternal01}>
-                                                Opportunities
+                                        {/* Footer note + confirmation */}
+                                        <div className="rounded-xl bg-secondary p-4">
+                                            {(hasNexusItems || hasTrulyNewItems) && (
+                                                <p className="mb-2 text-sm text-tertiary">
+                                                    {hasNexusItems && hasTrulyNewItems
+                                                        ? 'Nexus items will be imported into Inpart. Items marked "not found" will be created fresh. You can edit everything afterwards.'
+                                                        : hasNexusItems
+                                                        ? "Items from Nexus will be added to your Inpart account automatically. You can edit everything afterwards."
+                                                        : "New items will be created in your Inpart account. You can edit everything afterwards."}
+                                                </p>
+                                            )}
+                                            <p className="text-sm font-semibold text-primary">Does this look right?</p>
+                                        </div>
+
+                                        <div className="flex gap-2">
+                                            <Button color="primary" size="md" onClick={handleCreateOpportunity}>
+                                                Yes, create it
                                             </Button>
-                                            {formData.companyMatched && (
-                                                <Button color="link-color" size="sm" iconTrailing={LinkExternal01}>
-                                                    {formData.company}
-                                                </Button>
-                                            )}
-                                            {formData.initiativeMatched && (
-                                                <Button color="link-color" size="sm" iconTrailing={LinkExternal01}>
-                                                    {formData.initiative}
-                                                </Button>
-                                            )}
+                                            <Button
+                                                color="tertiary"
+                                                size="md"
+                                                onClick={() => {
+                                                    setFlowState("upload");
+                                                    setPageTitle("Opportunity creation");
+                                                }}
+                                            >
+                                                Cancel
+                                            </Button>
                                         </div>
                                     </div>
                                 </div>
-                            )}
+                                );
+                            })()}
 
                             {/* Creating State */}
                             {flowState === "creating" && (
@@ -865,12 +827,8 @@ export default function OpportunityCreationPage() {
                                     <div className="flex flex-1 flex-col gap-4">
                                         <span className="text-sm font-semibold text-primary">Inpart Assistant</span>
 
-                                        {/* Success Message */}
-                                        <p className="text-md text-secondary">
-                                            Great! I've successfully created the opportunity. You can now view it in your opportunities list or continue working with me.
-                                        </p>
+                                        <p className="text-md text-secondary">Opportunity created successfully!</p>
 
-                                        {/* Success Card */}
                                         <div className="rounded-xl bg-primary ring-1 ring-secondary ring-inset">
                                             {/* Success Header */}
                                             <div className="flex items-center gap-3 border-b border-secondary px-5 py-4">
@@ -878,60 +836,45 @@ export default function OpportunityCreationPage() {
                                                     <CheckCircle className="size-5 text-fg-success-primary" />
                                                 </div>
                                                 <div className="flex flex-col">
-                                                    <h3 className="text-lg font-semibold text-primary">Opportunity created</h3>
-                                                    <p className="text-sm text-tertiary">Added to your opportunities list</p>
+                                                    <h3 className="text-md font-semibold text-primary">{formData.opportunityName}</h3>
+                                                    <p className="text-sm text-tertiary">Added to your opportunities in Deal</p>
                                                 </div>
                                             </div>
 
-                                            {/* Created Opportunity Details */}
+                                            {/* Summary */}
                                             <div className="flex flex-col gap-3 p-5">
-                                                <div className="flex items-start justify-between">
-                                                    <div className="flex flex-col gap-1">
-                                                        <h4 className="text-md font-semibold text-primary">{formData.opportunityName}</h4>
-                                                        <div className="flex items-center gap-2 text-sm text-tertiary">
-                                                            <span>{formData.company}</span>
-                                                            <span>·</span>
-                                                            <span>{formData.initiative}</span>
-                                                            <span>·</span>
-                                                            <span>{formData.opportunityType}</span>
-                                                        </div>
-                                                    </div>
-                                                    <Badge color="success" size="sm" type="pill-color">
-                                                        {formData.status}
-                                                    </Badge>
+                                                <div className="flex items-center gap-2">
+                                                    <Building07 className="size-4 shrink-0 text-fg-quaternary" />
+                                                    <span className="text-sm text-secondary">
+                                                        {formData.companyMatched ? formData.company : formData.companyExtracted}
+                                                    </span>
+                                                    {formData.companySource === "new" && (
+                                                        <Badge color="warning" size="sm" type="pill-color">New</Badge>
+                                                    )}
                                                 </div>
-
-                                                {/* Quick Info Grid */}
-                                                <div className="mt-2 grid grid-cols-2 gap-3 rounded-lg bg-secondary p-3">
-                                                    <div className="flex flex-col gap-0.5">
-                                                        <span className="text-xs text-tertiary">Asset</span>
-                                                        <span className="text-sm font-medium text-primary">{formData.asset}</span>
-                                                    </div>
-                                                    <div className="flex flex-col gap-0.5">
-                                                        <span className="text-xs text-tertiary">Created</span>
-                                                        <span className="text-sm font-medium text-primary">Just now</span>
-                                                    </div>
-                                                    <div className="flex flex-col gap-0.5">
-                                                        <span className="text-xs text-tertiary">ID</span>
-                                                        <span className="text-sm font-medium text-primary">OPP-2024-0847</span>
-                                                    </div>
-                                                    <div className="flex flex-col gap-0.5">
-                                                        <span className="text-xs text-tertiary">Owner</span>
-                                                        <span className="text-sm font-medium text-primary">You</span>
-                                                    </div>
+                                                <div className="flex items-center gap-2">
+                                                    <Briefcase02 className="size-4 shrink-0 text-fg-quaternary" />
+                                                    <span className="text-sm text-secondary">{formData.asset}</span>
+                                                    {formData.assetSource === "nexus" && (
+                                                        <Badge color="blue" size="sm" type="pill-color">Imported from Nexus</Badge>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <Target04 className="size-4 shrink-0 text-fg-quaternary" />
+                                                    <span className="text-sm text-secondary">
+                                                        {formData.initiativeMatched ? formData.initiative : formData.initiativeExtracted}
+                                                    </span>
+                                                    {formData.initiativeSource === "new" && (
+                                                        <Badge color="warning" size="sm" type="pill-color">New</Badge>
+                                                    )}
                                                 </div>
                                             </div>
 
-                                            {/* Success Actions */}
+                                            {/* Actions */}
                                             <div className="flex items-center justify-between border-t border-secondary px-5 py-4">
-                                                <div className="flex items-center gap-2">
-                                                    {canUndo ? (
-                                                        <Button
-                                                            color="tertiary"
-                                                            size="md"
-                                                            iconLeading={RefreshCcw01}
-                                                            onClick={handleUndo}
-                                                        >
+                                                <div>
+                                                    {canUndo && (
+                                                        <Button color="tertiary" size="md" iconLeading={RefreshCcw01} onClick={handleUndo}>
                                                             <span className="flex items-center gap-2">
                                                                 Undo
                                                                 <span className="flex size-5 items-center justify-center rounded-full bg-tertiary text-xs font-medium text-primary">
@@ -939,36 +882,16 @@ export default function OpportunityCreationPage() {
                                                                 </span>
                                                             </span>
                                                         </Button>
-                                                    ) : (
-                                                        <Button color="tertiary" size="md" iconLeading={Copy01}>
-                                                            Copy link
-                                                        </Button>
                                                     )}
                                                 </div>
                                                 <div className="flex items-center gap-2">
                                                     <Button color="secondary" size="md" iconLeading={Plus} onClick={handleCreateAnother}>
                                                         Create another
                                                     </Button>
-                                                    <Button color="primary" size="md" iconLeading={Eye} onClick={handleViewOpportunity}>
-                                                        View opportunity
+                                                    <Button color="primary" size="md" iconLeading={LinkExternal01} onClick={handleViewOpportunity}>
+                                                        View in Deal
                                                     </Button>
                                                 </div>
-                                            </div>
-                                        </div>
-
-                                        {/* What's Next Section */}
-                                        <div className="flex flex-col gap-2">
-                                            <p className="text-sm font-medium text-secondary">What would you like to do next?</p>
-                                            <div className="flex flex-wrap gap-2">
-                                                <Button color="tertiary" size="sm">
-                                                    Add notes to this opportunity
-                                                </Button>
-                                                <Button color="tertiary" size="sm">
-                                                    Schedule a follow-up
-                                                </Button>
-                                                <Button color="tertiary" size="sm">
-                                                    Assign team members
-                                                </Button>
                                             </div>
                                         </div>
                                     </div>
@@ -989,13 +912,19 @@ export default function OpportunityCreationPage() {
                         </div>
                     )}
 
-                    <div className="flex items-center gap-2 rounded-xl bg-primary px-4 py-3 shadow-xs ring-1 ring-secondary ring-inset focus-within:ring-2 focus-within:ring-brand">
+                    <div
+                        className={cx(
+                            "flex items-center gap-2 rounded-xl bg-primary px-4 py-3 shadow-xs ring-1 ring-secondary ring-inset focus-within:ring-2 focus-within:ring-brand transition duration-100 ease-linear",
+                            (flowState === "processing" || flowState === "creating") && "opacity-50 cursor-not-allowed",
+                        )}
+                    >
                         <input
                             type="text"
                             value={additionalInstructions}
                             onChange={(e) => setAdditionalInstructions(e.target.value)}
                             placeholder={flowState === "upload" ? "Additional instructions... (optional)" : "Ask me anything..."}
-                            className="min-w-0 flex-1 bg-transparent text-md text-primary outline-none placeholder:text-placeholder"
+                            disabled={flowState === "processing" || flowState === "creating"}
+                            className="min-w-0 flex-1 bg-transparent text-md text-primary outline-none placeholder:text-placeholder disabled:cursor-not-allowed"
                         />
                         <div className="flex items-center gap-1">
                             {flowState !== "upload" && flowState !== "processing" && (

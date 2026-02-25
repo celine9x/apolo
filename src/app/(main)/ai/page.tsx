@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowRight, File06, Paperclip, SearchLg, Stars01 } from "@untitledui/icons";
+import { useRef, useState } from "react";
+import { ArrowRight, File06, Paperclip, SearchLg, Stars01, X } from "@untitledui/icons";
+import { FileIcon } from "@untitledui/file-icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/base/buttons/button";
@@ -30,10 +31,11 @@ interface FeatureCardProps {
     title: string;
     description: string;
     href?: string;
+    onClick?: () => void;
     comingSoon?: boolean;
 }
 
-const FeatureCard = ({ icon: Icon, title, description, href, comingSoon }: FeatureCardProps) => {
+const FeatureCard = ({ icon: Icon, title, description, href, onClick, comingSoon }: FeatureCardProps) => {
     const content = (
         <div
             className={cx(
@@ -59,6 +61,14 @@ const FeatureCard = ({ icon: Icon, title, description, href, comingSoon }: Featu
         </div>
     );
 
+    if (onClick && !comingSoon) {
+        return (
+            <button onClick={onClick} className="w-full text-left">
+                {content}
+            </button>
+        );
+    }
+
     if (href && !comingSoon) {
         return <Link href={href}>{content}</Link>;
     }
@@ -68,12 +78,34 @@ const FeatureCard = ({ icon: Icon, title, description, href, comingSoon }: Featu
 
 export default function AIHomePage() {
     const [inputValue, setInputValue] = useState("");
+    const [attachedFile, setAttachedFile] = useState<File | null>(null);
     const router = useRouter();
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const inputRef = useRef<HTMLInputElement>(null);
     const userName = "Linh";
 
+    const OPPORTUNITY_PROMPT = "Create an opportunity from this document.";
+
+    const triggerOpportunityCreation = () => {
+        setInputValue(OPPORTUNITY_PROMPT);
+        fileInputRef.current?.click();
+        setTimeout(() => inputRef.current?.focus(), 0);
+    };
+
+    const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file) {
+            setAttachedFile(file);
+            setInputValue(OPPORTUNITY_PROMPT);
+            setTimeout(() => inputRef.current?.focus(), 0);
+        }
+        e.target.value = "";
+    };
+
     const handleSearch = () => {
-        if (inputValue.trim()) {
-            // Navigate to search page with query
+        if (attachedFile) {
+            router.push("/ai/opportunity-creation");
+        } else if (inputValue.trim()) {
             router.push(`/ai/search?q=${encodeURIComponent(inputValue.trim())}`);
         }
     };
@@ -84,6 +116,8 @@ export default function AIHomePage() {
             handleSearch();
         }
     };
+
+    const isSubmitEnabled = inputValue.trim().length > 0 || attachedFile !== null;
 
     return (
         <div className="flex min-h-dvh flex-col bg-primary">
@@ -99,8 +133,29 @@ export default function AIHomePage() {
 
                     {/* Input Area */}
                     <div className="mb-8 w-full">
+                        {/* Attached file chip */}
+                        {attachedFile && (
+                            <div className="mb-2 flex items-center">
+                                <div className="flex items-center gap-2 rounded-lg bg-secondary px-3 py-2 ring-1 ring-secondary ring-inset">
+                                    <FileIcon
+                                        type={(attachedFile.name.split(".").pop()?.toLowerCase() as any) || "pdf"}
+                                        theme="light"
+                                        className="size-6 shrink-0"
+                                    />
+                                    <span className="text-sm font-medium text-secondary">{attachedFile.name}</span>
+                                    <button
+                                        onClick={() => setAttachedFile(null)}
+                                        className="flex size-5 items-center justify-center rounded text-fg-quaternary transition hover:text-fg-tertiary"
+                                    >
+                                        <X className="size-4" />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
                         <div className="relative flex w-full items-center gap-2 rounded-xl bg-primary px-4 py-3 shadow-xs ring-1 ring-secondary transition duration-100 ease-linear ring-inset focus-within:ring-2 focus-within:ring-brand">
                             <input
+                                ref={inputRef}
                                 type="text"
                                 value={inputValue}
                                 onChange={(e) => setInputValue(e.target.value)}
@@ -109,20 +164,32 @@ export default function AIHomePage() {
                                 className="min-w-0 flex-1 bg-transparent text-md text-primary outline-none placeholder:text-placeholder"
                             />
                             <div className="flex items-center gap-1">
-                                <Link href="/ai/opportunity-creation">
-                                    <Button color="tertiary" size="sm" iconLeading={Paperclip} className="text-fg-quaternary">
-                                        Attach files
-                                    </Button>
-                                </Link>
+                                <Button
+                                    color="tertiary"
+                                    size="sm"
+                                    iconLeading={Paperclip}
+                                    className="text-fg-quaternary"
+                                    onClick={triggerOpportunityCreation}
+                                >
+                                    Attach files
+                                </Button>
                                 <Button
                                     color="primary"
                                     size="sm"
                                     iconLeading={ArrowRight}
-                                    isDisabled={!inputValue.trim()}
+                                    isDisabled={!isSubmitEnabled}
                                     onClick={handleSearch}
                                 />
                             </div>
                         </div>
+
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept=".pdf,.pptx,.docx"
+                            className="hidden"
+                            onChange={handleFileSelect}
+                        />
                     </div>
 
                     {/* Feature Cards */}
@@ -137,7 +204,7 @@ export default function AIHomePage() {
                             icon={Stars01}
                             title="Opportunity creation"
                             description="Upload non-confidential documents and instantly create opportunities from extracted information"
-                            href="/ai/opportunity-creation"
+                            onClick={triggerOpportunityCreation}
                         />
                         <FeatureCard
                             icon={File06}
